@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Viper-X: Pro Velocity</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@700&display=swap');
+        body { margin: 0; overflow: hidden; background: #000; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: 'Orbitron', sans-serif; user-select: none; }
+        canvas { border-bottom: 4px solid #00d2ff; background: #010103; cursor: pointer; }
+        
+        #ui { position: absolute; top: 20px; width: 950px; display: flex; justify-content: space-between; color: #00d2ff; font-size: 18px; pointer-events: none; }
+        .stat-box { background: rgba(0, 0, 0, 0.8); padding: 10px 20px; border: 1px solid #00d2ff; border-radius: 4px; box-shadow: 0 0 10px rgba(0,210,255,0.3); }
+        
+        #progress-container { position: absolute; top: 80px; width: 400px; height: 10px; background: rgba(255,255,255,0.05); border: 1px solid #00d2ff; border-radius: 5px; overflow: hidden; }
+        #progress-bar { width: 0%; height: 100%; background: linear-gradient(90deg, #00d2ff, #bc13fe); box-shadow: 0 0 15px #00d2ff; }
+
+        #msg { position: absolute; color: white; width: 100%; text-align: center; top: 45%; font-size: 80px; pointer-events: none; text-shadow: 0 0 20px #00d2ff; font-weight: bold; }
+        #sub-msg { position: absolute; color: #00ffcc; width: 100%; text-align: center; top: 62%; font-size: 18px; pointer-events: none; letter-spacing: 2px; }
+        
+        #multiplier-ui { position: absolute; bottom: 50px; right: 50px; color: #bc13fe; font-size: 40px; opacity: 0; transition: 0.2s; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div class="stat-box">MISSION: EARTH (<span id="score">0</span>/2500m)</div>
+        <div class="stat-box">BEST: <span id="best">0</span>m</div>
+    </div>
+
+    <div id="multiplier-ui">X2</div>
+    <div id="progress-container"><div id="progress-bar"></div></div>
+    <div id="msg">READY</div>
+    <div id="sub-msg">SPACE: JUMP | DOUBLE JUMP ENABLED</div>
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+canvas.width = 1000;
+canvas.height = 500;
+
+// --- CONFIG ---
+const GROUND_Y = 460;
+const GRAVITY = 0.9;
+const JUMP_FORCE = -18;
+const INITIAL_SPEED = 13;
+const TARGET_DISTANCE = 2500;
+
+// --- STATE ---
+let score = 0;
+let highScore = localStorage.getItem("earthRunnerPro") || 0;
+document.getElementById("best").innerText = highScore;
+
+let gameSpeed = INITIAL_SPEED;
+let isGameOver = true;
+let frameCount = 0;
+let lastSpeedUpdate = Date.now();
+let shakeTime = 0;
+let earthX = canvas.width + 800;
+
+let obstacles = [];
+let stars = [];
+let particles = [];
+let rings = [];
+
+// Init Stars
+for(let i=0; i<150; i++) {
+    stars.push({x: Math.random()*canvas.width, y: Math.random()*GROUND_Y, s: Math.random()*2, v: Math.random()*4});
+}
+
+class Particle {
+    constructor(x, y, color = "100, 100, 100") {
+        this.x = x; this.y = y;
+        this.size = Math.random() * 8 + 2;
+        this.opacity = 1;
+        this.vy = Math.random() * 2 + 1;
+        this.vx = (Math.random() - 0.5) * 4;
+        this.color = color;
+    }
+    draw() {
+        this.y += this.vy; this.x += this.vx; this.opacity -= 0.03;
+        ctx.fillStyle = `rgba(${this.color}, ${this.opacity})`;
+        ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI*2); ctx.fill();
+    }
+}
+
+// --- PLAYER ---
+const player = {
+    x: 120, y: GROUND_Y - 80, w: 90, h: 60,
+    dy: 0, jumps: 0, angle: 0,
+    
+    jump() {
+        if (this.jumps < 2) {
+            this.dy = JUMP_FORCE;
+            this.jumps++;
+            // Energy burst on jump
+            for(let i=0; i<8; i++) particles.push(new Particle(this.x + 20, this.y + this.h, "0, 210, 255"));
+        }
+    },
+    
+    update() {
+        this.dy += GRAVITY;
+        this.y += this.dy;
+
+        // Ground Logic
+        if (this.y + this.h >= GROUND_Y) {
+            this.y = GROUND_Y - this.h;
+            this.dy = 0;
+            this.jumps = 0;
+            this.angle = 0;
+        } else {
+            // Dynamic Tilt Animation
+            this.angle = this.dy * 0.03; // Tilts based on vertical velocity
+        }
+
+        if (this.jumps > 0) {
+            particles.push(new Particle(this.x + 10, this.y + this.h - 10));
+        }
+        this.draw();
+    },
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x + this.w/2, this.y + this.h/2);
+        ctx.rotate(this.angle);
+        ctx.shadowBlur = 15; ctx.shadowColor = "#00d2ff";
+        
+        // Starfighter Design
+        ctx.fillStyle = "#111"; ctx.strokeStyle = "#00d2ff"; ctx.lineWidth = 2;
+        ctx.beginPath(); 
+        ctx.moveTo(-45, 20); ctx.lineTo(0, -30); ctx.lineTo(45, 20); 
+        ctx.lineTo(0, 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+        
+        // Cockpit Glow
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(0, -5, 5, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+};
+
+// --- OBJECTS ---
+class Obstacle {
+    constructor() {
+        this.w = 12; this.h = 60 + Math.random() * 110;
+        this.x = canvas.width + 100;
+        this.y = GROUND_Y - this.h;
+    }
+    draw() {
+        this.x -= gameSpeed;
+        ctx.save();
+        ctx.shadowBlur = 15; ctx.shadowColor = "#ff0044";
+        ctx.fillStyle = "#ff0044";
+        ctx.fillRect(this.x, this.y, this.w, this.h);
+        ctx.restore();
+    }
+}
+
+class EnergyRing {
+    constructor() {
+        this.x = canvas.width + 100;
+        this.y = 150 + Math.random() * 180;
+    }
+    draw() {
+        this.x -= gameSpeed;
+        ctx.save();
+        ctx.shadowBlur = 20; ctx.shadowColor = "#bc13fe";
+        ctx.strokeStyle = "#bc13fe"; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.ellipse(this.x, this.y, 15, 40, 0, 0, Math.PI*2); ctx.stroke();
+        ctx.restore();
+    }
+}
+
+function drawEarth() {
+    if (score < TARGET_DISTANCE) return;
+    earthX -= 1.5;
+    ctx.save();
+    ctx.translate(earthX, 200);
+    ctx.shadowBlur = 100; ctx.shadowColor = "#0066ff";
+    let grad = ctx.createRadialGradient(-30, -30, 20, 0, 0, 200);
+    grad.addColorStop(0, "#4f93ff"); grad.addColorStop(1, "#001122");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(0, 0, 200, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+    if (earthX <= 750) doVictory();
+}
+
+function animate() {
+    if (isGameOver) return;
+
+    ctx.save();
+    if (shakeTime > 0) { ctx.translate(Math.random()*10-5, Math.random()*10-5); shakeTime--; }
+    ctx.fillStyle = "#010103"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Stars (Speed visual)
+    stars.forEach(s => {
+        s.x -= (s.v + gameSpeed/1.2); if (s.x < 0) s.x = canvas.width;
+        ctx.fillStyle = "white"; 
+        ctx.fillRect(s.x, s.y, gameSpeed * 1.2, s.s);
+    });
+
+    if (Date.now() - lastSpeedUpdate > 4000 && 10 < TARGET_DISTANCE) {
+        gameSpeed += 0.5; lastSpeedUpdate = Date.now();
+    }
+
+    drawEarth();
+    particles.forEach((p, i) => { p.draw(); if(p.opacity <= 0) particles.splice(i, 1); });
+    player.update();
+
+    // Spawn Energy Rings (Interesting mechanic)
+    if (frameCount % 180 === 0 && score < TARGET_DISTANCE - 200) rings.push(new EnergyRing());
+    rings.forEach((r, i) => {
+        r.draw();
+        if (Math.hypot(player.x + 45 - r.x, player.y + 30 - r.y) < 50) {
+            score += 100; shakeTime = 10; rings.splice(i, 1);
+            document.getElementById("multiplier-ui").style.opacity = 1;
+            setTimeout(() => document.getElementById("multiplier-ui").style.opacity = 0, 500);
+        }
+    });
+
+    // Spawn Obstacles
+    if (score < TARGET_DISTANCE - 150) {
+        if (frameCount % Math.floor(Math.max(20, 75 - gameSpeed)) === 0) obstacles.push(new Obstacle());
+    }
+
+    obstacles.forEach((obs, i) => {
+        obs.draw();
+        if (player.x + 25 < obs.x + obs.w && player.x + player.w - 25 > obs.x &&
+            player.y + 15 < obs.y + obs.h && player.y + player.h - 5 > obs.y) {
+            doGameOver();
+        }
+        if (obs.x + obs.w < 0) { 
+            obstacles.splice(i, 1); 
+            score += 10; 
+            document.getElementById("score").innerText = score;
+            document.getElementById("progress-bar").style.width = Math.min((score / TARGET_DISTANCE) * 100, 100) + "%";
+        }
+    });
+
+    frameCount++;
+    ctx.restore();
+    requestAnimationFrame(animate);
+}
+
+function doGameOver() {
+    isGameOver = true;
+    shakeTime = 40;
+    if (score > highScore) {
+        highScore = score; localStorage.setItem("earthRunnerPro", highScore);
+        document.getElementById("best").innerText = highScore;
+    }
+    document.getElementById("msg").innerText = "samapt";
+    document.getElementById("sub-msg").innerText = "CLICK TO RE-SYNC ENGINES";
+}
+
+function doVictory() {
+    isGameOver = true;
+    document.getElementById("msg").innerText = "EARTH REACHED";
+    document.getElementById("sub-msg").innerText = "ATMOSPHERE ENTRY SECURED. WELCOME HOME.";
+    document.getElementById("msg").style.color = "#00ffcc";
+}
+
+function start() {
+    score = 0; gameSpeed = INITIAL_SPEED; obstacles = []; rings = []; earthX = canvas.width + 800;
+    particles = []; isGameOver = false; frameCount = 0; lastSpeedUpdate = Date.now();
+    document.getElementById("score").innerText = "0";
+    document.getElementById("msg").innerText = "";
+    document.getElementById("sub-msg").innerText = "";
+    document.getElementById("msg").style.color = "white";
+    document.getElementById("progress-bar").style.width = "0%";
+    animate();
+}
+
+function handleInput(e) {
+    if (e.type === 'keydown' && e.code !== 'Space' && e.code !== 'ArrowUp') return;
+    if (e.cancelable) e.preventDefault();
+    if (isGameOver) start(); else player.jump();
+}
+
+window.addEventListener("keydown", handleInput);
+window.addEventListener("mousedown", handleInput);
+window.addEventListener("touchstart", handleInput, {passive: false});
+
+player.draw();
+</script>
+</body>
+</html>
